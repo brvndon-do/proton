@@ -14,7 +14,7 @@ public class IndicatorService : IIndicatorService
 
     public Dictionary<IndicatorType, int> IndicatorWindowValues => _indicatorWindowValues;
 
-    public IEnumerable<decimal> CalculateIndicator(IndicatorType type, IEnumerable<Bar> bars)
+    public IEnumerable<decimal?> CalculateIndicator(IndicatorType type, IEnumerable<Bar> bars)
     {
         IEnumerable<Quote> quotes = bars.Select(x => new Quote
         {
@@ -30,12 +30,16 @@ public class IndicatorService : IIndicatorService
         {
             case IndicatorType.Rsi:
                 IEnumerable<RsiResult> rsiResults = quotes.GetRsi(_indicatorWindowValues[type]);
-                return rsiResults.Select(x => Convert.ToDecimal(x.Rsi));
+                return rsiResults.Select(x => ToDecimal(x.Rsi));
             case IndicatorType.Sma:
                 IEnumerable<SmaResult> smaResults = quotes.GetSma(_indicatorWindowValues[type]);
-                return smaResults.Select(x => Convert.ToDecimal(x.Sma));
+                return smaResults.Select(x => ToDecimal(x.Sma));
         }
 
         return [];
     }
+
+    // warm-up periods come back as null (or NaN); keep them as "no value" rather than 0
+    private static decimal? ToDecimal(double? value) =>
+        value is double d && double.IsFinite(d) ? (decimal)d : null;
 }
