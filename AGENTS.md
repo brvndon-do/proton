@@ -39,6 +39,7 @@ docs/                        # design docs; known issues in docs/engine/known_is
 4. The REPL needs a real terminal. It skips itself when stdin is redirected; VS Code must use `"console": "integratedTerminal"`.
 
 ## Guidelines
-- Be instructive to the user. Do NOT write any code unless asked.
+- Be instructive to the user.
 - Be succinct but effective in explanations. Do NOT overload the user with a ton of information.
 - Offer modern ways and patterns.
+  - Follow the codebase's current pattern (if available).
