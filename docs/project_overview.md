@@ -1,113 +1,71 @@
 # Project Overview
 
-This document aims to give a high level overview of the project's architecture, services and components. In this document, diagrams will be provided to paint a clearer picture for the reader and possibly an AI assistance.
+Proton is an agentic trading engine. AI agents propose trading strategies; a deterministic .NET engine validates them through backtesting and executes the ones that pass through a broker (Alpaca).
 
-## `Proton.Engine`
+Everything runs in **one .NET process**. There is no separate client and no gRPC: the user drives the engine through an in-process REPL, and the agent harness is hosted inside the engine.
 
-*Old documentation can be viewed [here](./engine/design_documentation.md).*
+> `Proton.Agent/` (Rust) is legacy and pending deletion. It may later return as a read-only observer CLI, but nothing depends on it.
 
-This engine will be responsible for market data ingestion, backtesting, technical analysis calculations, trade execution, logging/reporting, account management, and data persistence. `Proton.Core/` is the shared layer for interfaces/contracts, models, utilities, and thin services. `Proton.AppHost/` is the entry point to the application, which maintains a gRPC server.
+## Principles
 
-### `Proton.AppHost`
+- **Agents never touch the broker.** Agents submit strategies to the backtesting gate. Only the engine places orders.
+- **Same math everywhere.** Backtesting and live trading share one indicator library and one strategy evaluator, so a strategy behaves the same in both.
+- **Strategies, not signals.** Agents submit declarative rules (see [Strategy Contract](./engine/strategy_contract.md)), not "buy now" calls.
 
-The entry point to the engine. This is where service orchestration is implemented. Each module (service) will be registered in the process's lifecycle in `Program.cs`. Configuration files are set in `appsettings.json`, with the more sensitive keys reside in user-secrets. The gRPC endpoints are implemented under `Servers/Grpc`.
+## Modules (`Proton.Engine/src`)
 
-### `Proton.Backtesting`
+| Module | Status | Responsibility |
+| --- | --- | --- |
+| `Proton.App` | Done | Host entry point. Chains each module's `AddProton*Services(...)`; logging via Serilog. |
+| `Proton.Core` | Done | Shared interfaces (`IOrderGateway`, `IMarketDataProvider`, `IBarRepository`, …) and models. |
+| `Proton.Repl` | Done | Interactive REPL (Spectre.Console): `help`, `status`, `subscribe`, `unsubscribe`, `exit`. |
+| `Proton.Brokers.Alpaca` | Done | Market data, clock, account and order gateway against Alpaca. |
+| `Proton.MarketDataIngestion` | Done | Symbol subscriptions, backfill, fan-out of live bars over `Channel<Bar>`. |
+| `Proton.Database.Parquet` | Done (daily only) | Historical bar storage; source for backtests. Needs a rewrite for intraday bars. |
+| `Proton.Database.Redis` | Done | Hot cache for recent bars. |
+| `Proton.Indicators` | Partial | RSI and SMA via `Skender.Stock.Indicators`. |
+| `Proton.TradeExecution` | Partial | Submits and cancels orders through `IOrderGateway`. |
+| `Proton.Backtesting` | **Stub** | The validation gate. Next priority. |
+| Strategy evaluator | Planned | Evaluates a strategy's rules against bars; shared by backtester and live watcher. |
+| Strategy watcher | Planned | Runs approved strategies against live bars and raises signals. |
+| Risk module | Planned | Position sizing, exposure and drawdown limits, kill switch. |
+| Agent harness | Planned | Research → strategy → validator agents that produce strategy contracts. |
+| Trade/strategy history | Planned | Persist strategies, backtest results and trades (Postgres or SQLite). |
 
-This has yet to be completed, but I plan on using [this](https://mccaffers.com/quantitative_engineering/building_a_backtesting_system/) as a reference when building.
-
-### `Proton.Core`
-
-Shared repository for interfaces, models, and utilities. Majority of the modules in the engine reference this project.
-
-### `Proton.Database.Parquet`
-
-A concrete implementation of `IBarRepository`. The engine stores market data via Parquet files, which is a column-oriented data file. `Proton.Backtesting` will utilize these files for backtesting.
-
-Most likely there'll be a time when this needs a rewrite. While the current implementation (a semaphore) protects the file from concurrent readers/writers, a bigger problem exists: switching to intraday granularity will cause this to fail.
-
-### `Proton.Database.Redis`
-
-A concrete implementation of `ICacheRepository`. The cache is supplied with data from Parquet files and market data.
-
-### `Proton.Indicators`
-
-Responsible for technical analysis calculations. Uses `Skender.Stock.Indicators` for calculations.
-
-### `Proton.MarketDataIngestion`
-
-Manages symbol subscriptions and digestion. Integrates with `Proton.Database.Parquet`, `Proton.Database.Redis`, and `Proton.Indicators` to persist and supply subscribers with market data alongside a technical analysis.
-
-## `Proton.Agent`
-
-This is currently still a WIP and has lots of moving parts that could later change. The idea is a Rust CLI that operates similar to coding agents such as Claude Code, Codex, Gemini CLI, etc. Naturally, this is the control center that connects to the engine. The user will be able to configure their agents (whether through a hosted provider or locally), monitor their account activity and portfolio, generate trade reports, and more. Having a few sub-agents dedicated for roles such as researcher, strategist, validator, etc. will have this project act as an orchestrator. It'll need to maintain opened gRPC streaming endpoints from the engine so that it can receive relevant contextual information.
-
-## Diagrams
-
-**High-level program architecture**:
+## Strategy lifecycle
 
 ```mermaid
 graph TD
-    subgraph Client ["Client Layer"]
-        subgraph Agents ["Agents"]
-            AgentR["Research Agent"]
-            AgentS["Strategy Agent"]
-            AgentV["Validator Agent"]
-        end
-        MDI["Market Data Ingestor"]
-        GML["gRPC Message Listener"]
-    end
-
-    subgraph Engine ["Proton Engine (C#)"]
-        MDIng["Market Data Ingestion"]
-        GMS["gRPC Message Service"]
-        BT["Backtesting"]
-        TE["Trade Execution"]
-        AM["Account Monitoring"]
-        REP["Reporting"]
-
-        subgraph Persistence ["Persistence"]
-            PG[("PostgreSQL")]
-            RC[("Redis Cache")]
-            PQ[("Parquet Files")]
-        end
-    end
-
-    Alpaca["Alpaca (Provider / Broker)"]
-
-    %% Alpaca feeds engine
-    Alpaca --> MDIng
-
-    %% Market data: engine writes to persistence
-    MDIng -->|"Writes bars"| RC
-    MDIng -->|"Writes bars"| PQ
-
-    %% Client subscribes to engine market data stream
-    MDI -->|"gRPC stream"| MDIng
-
-    %% Market data fans out into agent pipeline
-    MDI -->|"Send message"| AgentR
-    AgentR -->|"Send message"| AgentS
-    AgentS -->|"Send message"| AgentV
-
-    %% Engine message bus → client (reporting, feedback, etc.)
-    GMS -.->|"gRPC stream"| GML
-    GML -.->|"Route message"| AgentR
-    GML -.->|"Route message"| AgentS
-    GML -.->|"Route message"| AgentV
-
-    %% Validator submits serialized strategy contract to engine
-    AgentV -->|"gRPC invocation"| BT
-
-    %% Backtesting reads history, gates execution
-    BT -->|"Read historical bars"| PQ
-    BT -->|"Pass"| TE
-    BT -->|"Fail"| REP
-
-    %% Trade execution
-    TE -->|"Records trade history"| PG
-    TE --> REP
-
-    %% Account monitoring
-    AM -->|"Records account snapshot"| PG
+    User["User (REPL)"] --> Harness["Agent harness"]
+    Harness -->|"Strategy contract (JSON)"| Validate["Schema validation"]
+    Validate -->|"invalid"| Harness
+    Validate --> BT["Backtester (walk-forward)"]
+    PQ[("Parquet bars")] --> BT
+    BT -->|"fail + report"| Harness
+    BT -->|"pass"| Watcher["Strategy watcher"]
+    MDI["Market data ingestion"] -->|"Channel&lt;Bar&gt;"| Watcher
+    Alpaca["Alpaca"] --> MDI
+    MDI --> PQ
+    MDI --> RC[("Redis")]
+    Watcher -->|"signal"| Risk["Risk module"]
+    Risk -->|"order"| TE["Trade execution"]
+    TE --> Alpaca
+    TE --> History[("Trade history")]
+    History -->|"post-mortem"| Harness
 ```
+
+The backtester and the watcher both call the **same strategy evaluator**. That is what keeps backtest results honest.
+
+## Roadmap
+
+1. **Strategy contract.** Define the model and JSON schema. ([spec](./engine/strategy_contract.md))
+2. **Backtester, first version.** Event-driven loop over daily Parquet bars, using the shared evaluator; `backtest` REPL command; basic metrics.
+3. **Walk-forward validation.** In-sample / out-of-sample split and pass/fail thresholds.
+4. **Live watcher + risk module.** Run approved strategies on live bars; paper trading only.
+5. **Agent harness.** Agents generate contracts, read backtest reports and iterate.
+6. **Persistence and feedback.** Store strategies, results and trades; feed post-mortems back to agents.
+
+## Related docs
+
+- [Strategy Contract](./engine/strategy_contract.md)
+- [Known Issues](./engine/known_issues.md)
