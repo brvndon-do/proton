@@ -10,6 +10,10 @@ Open issues and deliberate workarounds in `Proton.Engine`. Remove entries as the
 
 ## Bugs
 
+- **Indicator warm-up values come back as `0`.** `IndicatorService.CalculateIndicator` runs `Convert.ToDecimal` on Skender's `double?` results, which turns `null` into `0`. Early bars report RSI/SMA = 0 instead of "no value", so a rule like `RSI < 30` fires falsely. Return `decimal?` instead. Must be fixed before the strategy evaluator (see [Strategy Contract](./strategy_contract.md), evaluation rule 3).
+
+- **Batch order results can land in the wrong slot.** In `TradeExecutionService.SubmitOrdersAsync`, the `Task.Run` lambda captures the `for` loop variable `i`, which every iteration shares. `results[i]` and `ExecutionFailure.Index` may use a later value of `i`, or throw `IndexOutOfRangeException`. Copy `i` into a local variable inside the loop.
+
 - **False error on shutdown during warmup.** If the app stops while a symbol's backfill is still running, the host disposes the broker connection underneath it and `MarketDataSubscriptionManager` logs:
 
   ```
