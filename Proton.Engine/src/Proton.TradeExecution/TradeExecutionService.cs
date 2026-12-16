@@ -22,7 +22,9 @@ public class TradeExecutionService(IOrderGateway orderGateway, ILogger<TradeExec
 
         for (int i = 0; i < orders.Count; i++)
         {
-            TradeOrder order = orders[i];
+            // copy the loop variable: the task below runs after the loop has moved on
+            int index = i;
+            TradeOrder order = orders[index];
             await semaphore.WaitAsync(cancellationToken);
 
             Task task = Task.Run(async () =>
@@ -30,7 +32,7 @@ public class TradeExecutionService(IOrderGateway orderGateway, ILogger<TradeExec
                 try
                 {
                     OrderResult result = await _orderGateway.CreateOrderAsync(order, cancellationToken);
-                    results[i] = result;
+                    results[index] = result;
                 }
                 catch (Exception ex)
                 {
@@ -40,7 +42,7 @@ public class TradeExecutionService(IOrderGateway orderGateway, ILogger<TradeExec
                     {
                         failures.Add(new ExecutionFailure
                         {
-                            Index = i,
+                            Index = index,
                             Symbol = order.Symbol,
                             ClientOrderId = order.ClientOrderId,
                             Error = ex.Message,

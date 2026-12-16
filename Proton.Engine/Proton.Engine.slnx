@@ -14,6 +14,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/Proton.Backtesting.Tests/Proton.Backtesting.Tests.csproj" />
     <Project Path="tests/Proton.Core.Tests/Proton.Core.Tests.csproj" />
+    <Project Path="tests/Proton.Indicators.Tests/Proton.Indicators.Tests.csproj" />
     <Project Path="tests/Proton.Repl.Tests/Proton.Repl.Tests.csproj" />
+    <Project Path="tests/Proton.TradeExecution.Tests/Proton.TradeExecution.Tests.csproj" />
   </Folder>
 </Solution>
