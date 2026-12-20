@@ -6,7 +6,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build",
-            "program": "${workspaceFolder}/Proton.Engine/src/Proton.App/bin/Debug/net10.0/Proton.App",
+            "program": "${workspaceFolder}/Proton.Engine/src/Proton.App/bin/Debug/net11.0/Proton.App",
             "args": [],
             "cwd": "${workspaceFolder}/Proton.Engine/src/Proton.App",
             "stopAtEntry": false,
